@@ -16,7 +16,7 @@ on:
 jobs:
   transcode:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 60
 
     steps:
       - name: Checkout Worker Scripts
