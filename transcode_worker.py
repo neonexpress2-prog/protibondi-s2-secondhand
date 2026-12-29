@@ -418,25 +418,39 @@ def main():
             raise RuntimeError(f"All source download attempts failed. Last error: {last_dl_err}")
 
         v_stream_idx = int(video_stream.get("index") or 0)
-        print(f"Source probed ({downloaded_via}): stream=0:{v_stream_idx}, duration={total_duration:.1f}s")
+        src_kbps = 0
+        try:
+            raw_br = video_stream.get("bit_rate")
+            if raw_br and float(raw_br) > 0:
+                src_kbps = int(float(raw_br) / 1000.0)
+        except Exception:
+            src_kbps = 0
+        if src_kbps <= 0 and os.path.exists(input_path):
+            src_kbps = int((os.path.getsize(input_path) * 8) / max(total_duration, 1.0) / 1000.0)
+        print(f"Source probed ({downloaded_via}): stream=0:{v_stream_idx}, duration={total_duration:.1f}s, src_kbps={src_kbps}")
 
         # 2. Transcode each target quality
         stream_dir = os.path.join(work_dir, "stream")
         os.makedirs(stream_dir, exist_ok=True)
 
         specs = {
-            "720p": {"height": 720, "bitrate": 1400, "maxrate": 1680, "bufsize": 2800},
-            "480p": {"height": 480, "bitrate": 700, "maxrate": 840, "bufsize": 1400},
-            "360p": {"height": 360, "bitrate": 400, "maxrate": 480, "bufsize": 800},
+            "720p": {"height": 720, "crf": 24, "cap_bitrate": 1400, "min_bitrate": 350, "ratio": 0.65},
+            "480p": {"height": 480, "crf": 26, "cap_bitrate": 700, "min_bitrate": 200, "ratio": 0.50},
+            "360p": {"height": 360, "crf": 28, "cap_bitrate": 400, "min_bitrate": 150, "ratio": 0.30},
         }
 
         for quality in targets:
             spec = specs.get(quality, specs["720p"])
             h = spec["height"]
-            br = spec["bitrate"]
+            if src_kbps > 0:
+                target_kbps = min(spec["cap_bitrate"], max(spec["min_bitrate"], int(src_kbps * spec["ratio"])))
+            else:
+                target_kbps = spec["cap_bitrate"]
+            maxrate_k = int(target_kbps * 1.15)
+            bufsize_k = int(target_kbps * 2.0)
             out_m3u8 = os.path.join(stream_dir, f"video_{quality}.m3u8")
 
-            print(f"\n--- Transcoding {quality} ({h}p @ {br}k) with ultrafast ---")
+            print(f"\n--- Transcoding {quality} ({h}p, CRF {spec['crf']}, cap={target_kbps}k, maxrate={maxrate_k}k) with superfast ---")
             ffmpeg_cmd = [
                 "ffmpeg", "-y", "-err_detect", "ignore_err",
                 "-fflags", "+genpts+discardcorrupt",
@@ -451,11 +465,11 @@ def main():
                 "-c:v", "libx264",
                 "-pix_fmt", "yuv420p",
                 "-level:v", "4.1",
-                "-preset", "ultrafast",
+                "-preset", "superfast",
                 "-threads", "0",
-                "-b:v", f"{br}k",
-                "-maxrate", f"{spec['maxrate']}k",
-                "-bufsize", f"{spec['bufsize']}k",
+                "-crf", str(spec["crf"]),
+                "-maxrate", f"{maxrate_k}k",
+                "-bufsize", f"{bufsize_k}k",
                 "-g", "150", "-keyint_min", "150",
                 "-sc_threshold", "0",
                 "-f", "hls",
